@@ -139,11 +139,13 @@ impl SyllableSplitter {
         is_vowel(z1) && !is_vowel(z) && !is_separator(z) && !is_separator(z_minus_1)
     }
 
-    fn add_split_position(pos: i64, chars: &[char], out: &mut Vec<usize>) {
+    fn add_split_position(pos: i64, chars: &[char], out: &mut Vec<usize>) -> bool {
         let len = chars.len() as i64;
         if 1 < pos && pos < len - 1 {
             out.push(pos as usize);
+            return true;
         }
+        false
     }
 
     fn validate_and_add_position(
@@ -166,7 +168,13 @@ impl SyllableSplitter {
         } else if LEFT_CONNECTORS.contains(&v) {
             let through_boundary: String = chars[..=i].iter().collect();
             if LEFT_CONNECTOR_PREFIXES.contains(&through_boundary.as_str()) {
-                Self::add_split_position(i as i64 + 1, chars, out);
+                // A prefix boundary one character from the end is an inflection
+                // rather than a compound (hinter|e), and the position guard
+                // rejects it -- fall back so the syllable split is not lost
+                // entirely (hin/te/re, not hin/tere).
+                if !Self::add_split_position(i as i64 + 1, chars, out) {
+                    Self::add_split_position(i as i64, chars, out);
+                }
             } else {
                 Self::add_split_position(i as i64, chars, out);
             }
@@ -256,5 +264,28 @@ impl WordSplitter {
             syllables.extend(self.syl.split(part));
         }
         syllables
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn syl(word: &str) -> Vec<String> {
+        SyllableSplitter::new().split(word)
+    }
+
+    #[test]
+    fn prefix_split_falls_back() {
+        // unter/hinter/wider are prefixes, but before a single trailing letter
+        // they are an inflection, not a compound. The i+1 boundary is rejected
+        // by the position guard, so the split falls back to i rather than being
+        // lost entirely (mirrors the Python test_prefix_split_falls_back).
+        assert_eq!(syl("hintere"), ["hin", "te", "re"]);
+        assert_eq!(syl("untere"), ["un", "te", "re"]);
+        assert_eq!(syl("widere"), ["wi", "de", "re"]);
+        // a real prefix boundary is unaffected:
+        assert_eq!(syl("hinterer"), ["hin", "ter", "er"]);
+        assert_eq!(syl("verein"), ["ver", "ein"]);
     }
 }
